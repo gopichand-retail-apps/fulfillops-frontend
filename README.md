@@ -38,42 +38,30 @@ different build-time API URLs: `VITE_MOCK_API_BASE_URL` and
 `VITE_REAL_API_BASE_URL`. In local development, mock mode defaults to the
 loopback API. Live-selection mode requires an explicit endpoint; it does not
 silently fall back. `VITE_API_BASE_URL` remains a development-only mock alias.
-These public build-time values are not credentials. The local backend is still
-synthetic and in-memory in either mode; `VITE_IS_MOCK=false` is not proof of a
-production API, database, or identity provider. See `.env.example`.
+These public build-time values are not credentials. When pointing at the local backend, storage persists across restarts only if the backend runs with `FULFILLOPS_STORAGE=sqlite` (`memory` is default); `VITE_IS_MOCK=false` alone does not configure a production API or identity provider. See `.env.example`.
+
+### Warehouse session & content-model resilience
+
+- **Warehouse-scoped sessions**: `useDemoSession` fetches active profiles from `/auth/profiles` (including `warehouseId`, `warehouseName`, and `timeZone` across synthetic warehouses such as North DC `WH-04` and South DC `WH-09`), creates the default `picker` session before issuing read requests (`/summary`, `/orders`, `/returns`), and reloads warehouse queues/metrics when switching profiles/warehouses.
+- **Content-model fallback (`public/fulfillops-model.json`)**: `ContentProvider` fetches `/fulfillops-model.json` with `cache: 'no-store'` and falls back to the build-time bundled, Zod-validated copy if the network request, JSON parse, schema validation, or metadata check fails, displaying a polite `role="status"` banner with a `Retry` action that refetches without cache and clears the banner upon recovery.
 
 ## Verify
 
-```bash
-npm run format:check
-npm run lint
-npm run typecheck
-npm run test:cov -- --coverage.reportsDirectory=/tmp/fulfillops-frontend-coverage
-VITE_IS_MOCK=true npm run test:e2e -- --output=/tmp/fulfillops-e2e-mock
-VITE_IS_MOCK=false npm run test:e2e -- --output=/tmp/fulfillops-e2e-live
-npm audit
-npm run build
+```powershell
+npm.cmd run format:check
+npm.cmd run lint
+npm.cmd run typecheck
+npm.cmd run test:cov
+$env:VITE_IS_MOCK = "true"; npm.cmd run test:e2e
+$env:VITE_IS_MOCK = "false"; npm.cmd run test:e2e
+npm.cmd run build
 ```
 
-The current frontend suite has 100 tests and passes its 90% aggregate
-statements/branches/functions/lines thresholds. Current per-file coverage gaps
-are recorded in [validation status](docs/architecture.md#13-dated-verification-and-limitations); the aggregate gate
-does not imply that each UI module meets 90%.
+Frontend unit/integration tests pass >=90% aggregate statements, branches, functions, and lines under strict TypeScript (`"strict": true`). Current per-file coverage notes are recorded in [validation status](docs/architecture.md#13-dated-verification-and-limitations).
 
-The Playwright workflow starts a fresh in-memory API on an isolated port. Run it
-with `VITE_IS_MOCK=true` and `VITE_IS_MOCK=false`; in each run, the selected API
-must respond while the unselected endpoint is unavailable.
+Playwright (`npm.cmd run test:e2e`) uses cross-platform `env: { PORT: '5212' }` on its `webServer` configuration (working on both Windows and POSIX CI without Unix shell prefixes). Run mock and live-selection modes separately, each starting an API on an isolated loopback port (or against a seeded SQLite file when `FULFILLOPS_STORAGE=sqlite` and `FULFILLOPS_DB_FILE` are exported) while making the unselected endpoint unavailable.
 
-Install the browser once with `npx playwright install chromium`. The browser test
-starts both repositories on isolated ports and verifies the API-backed profile
-session and allocate -> pick -> pack -> simulated ship -> return workflow in
-both `VITE_IS_MOCK=true` and `VITE_IS_MOCK=false` endpoint-selection modes,
-including the mobile order-detail view. The nonselected endpoint is unreachable
-in each run. `lost-reply-recovery.spec.ts` drops the reply to an applied pick and checks that
-"Retry safely" resends the same key and the order is picked once. `keyboard-and-layout.spec.ts`
-checks for no horizontal overflow at 320, 390, 768 and 1280 px, 44 px handheld controls,
-a keyboard-only pick at 320 px, and the recovery banner at 320 px. On Windows, run the browser checks through
-`../../scripts/fulfillops.e2e.config.mjs` after building the API (entry `dist/src/main.js`).
+Install Chromium once with `npx playwright install chromium`. The browser suite verifies localized model loading, bundled fallback + Retry recovery, `WH-04`/`WH-09` warehouse workflows (`allocate -> pick -> pack -> ship -> return`), lost-reply `Idempotency-Key` recovery (`lost-reply-recovery.spec.ts`), and responsive/keyboard layout checks across `320`, `390`, `768`, and `1280` px (`keyboard-and-layout.spec.ts`).
 
 ## Write safety and recovery
 
@@ -98,13 +86,7 @@ computed by the API (see the backend README for `WAREHOUSE_TIME_ZONE`).
 
 ## Demo limits
 
-The role selector is a local simulation, not authentication. All order data is
-synthetic and held in backend memory; it resets when the API restarts. The UI
-loads synthetic profile options from the selected API. Selecting a profile
-creates an HttpOnly server-managed session; profile selection is local-only,
-not proof of a real user identity. Shipment tracking is generated locally, not
-from a carrier integration. Mode E2E uses an isolated API and proves endpoint
-routing, not a production database or identity-provider integration.
+The profile selector uses synthetic local warehouse memberships, not external user identity. Order data is synthetic; depending on backend configuration (`FULFILLOPS_STORAGE`), backend order state and replay keys are either held in memory (reset on restart) or stored in local loopback SQLite (`sqlite`). Selecting a profile creates an HttpOnly server-managed session cookie; API reads wait for session readiness before fetching queues/summary. Shipment tracking is simulated locally. Mode E2E proves URL selection and API-backed routing, not a production identity provider or carrier webhook.
 
 ## Vercel frontend configuration
 
@@ -116,4 +98,4 @@ Production Vite assets do not contain the development proxy; requests use the co
 
 The configuration adds noindex, frame/content-type/referrer/permission protections and no-store for the active UI model. Headers and noindex do not provide access control. Keep preview deployment protection enabled and use synthetic data. Hosted routing, cookies, headers, and user workflows have **not** been verified; no deployment is performed.
 
-Known release gaps: All server state resets on API restart. The archived production entry and browser command are incorrect for this Windows setup; use dist/src/main.js and the workspace E2E adapter. Real warehouse authorization and durable state remain absent.
+Known release gaps: Backend HTTP sessions remain in process memory across restarts even when `FULFILLOPS_STORAGE=sqlite`; external OIDC/SSO identity and live carrier integrations (`FUL-03`, `FUL-05`) are not implemented.
