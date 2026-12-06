@@ -86,6 +86,44 @@ a:focus-visible {
   place-items: center;
 }
 
+.content-fallback-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 16px;
+  color: #5d3f0d;
+  background: var(--gold-soft);
+  border-bottom: 1px solid #e4ce9c;
+  font-size: 13px;
+}
+
+.content-fallback-banner span {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.content-fallback-banner button {
+  min-width: 44px;
+  min-height: 36px;
+  padding: 6px 12px;
+  color: #5d3f0d;
+  background: #ffffff;
+  border: 1px solid #c9a65b;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+@media (max-width: 767px) {
+  .content-fallback-banner button {
+    min-height: 44px;
+  }
+}
+
 .content-model-spinner {
   width: 24px;
   height: 24px;

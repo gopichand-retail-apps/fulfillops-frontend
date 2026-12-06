@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { ContentProvider } from '../src/content'
 import { useContent } from '../src/content-model'
@@ -54,27 +55,54 @@ describe('FulfillOps content provider', () => {
     )
   })
 
-  it('fails visibly for invalid models, missing metadata, and network failures', async () => {
+  it('renders bundled copy with a polite status banner on failures and recovers on Retry', async () => {
+    const user = userEvent.setup()
     const invalidModel = { ...defaultContentModel, appId: 'other-app' }
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => invalidModel }))
-    render(
-      <ContentProvider appId="fulfillops" modelUrl="/invalid.json">
+    const localizedModel: ContentModel = {
+      ...defaultContentModel,
+      locale: 'fr-CA',
+      messages: {
+        ...defaultContentModel.messages,
+        'meta.title': 'FulfillOps | Entrepôt',
+        'meta.description': 'Gestion synthétique des commandes.',
+      },
+    }
+
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce({ ok: true, json: async () => invalidModel })
+        .mockResolvedValueOnce({ ok: true, json: async () => localizedModel }),
+    )
+    const first = render(
+      <ContentProvider appId="fulfillops" modelUrl="/fulfillops-model.json">
         <ContentProbe />
       </ContentProvider>,
     )
-    expect(await screen.findByText('CONTENT_MODEL_INVALID')).toBeVisible()
+    expect(await screen.findByRole('heading', { name: 'FulfillOps | Warehouse operations' })).toBeVisible()
+    const banner = screen.getByRole('status')
+    expect(banner).toBeVisible()
+    expect(banner).toHaveAttribute('data-error', 'CONTENT_MODEL_INVALID')
+
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByRole('heading', { name: 'FulfillOps | Entrepôt' })).toBeVisible()
+    expect(screen.queryByRole('status')).toBeNull()
+    first.unmount()
 
     const missingMetadata = {
       ...defaultContentModel,
       messages: { ...defaultContentModel.messages, 'meta.title': '' },
     }
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => missingMetadata }))
-    render(
+    const second = render(
       <ContentProvider appId="fulfillops" modelUrl="/missing-metadata.json">
         <ContentProbe />
       </ContentProvider>,
     )
-    expect(await screen.findByText('CONTENT_MODEL_METADATA_MISSING')).toBeVisible()
+    expect(await screen.findByRole('heading', { name: 'FulfillOps | Warehouse operations' })).toBeVisible()
+    expect(screen.getByRole('status')).toHaveAttribute('data-error', 'CONTENT_MODEL_METADATA_MISSING')
+    second.unmount()
 
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('private backend detail')))
     render(
@@ -82,7 +110,8 @@ describe('FulfillOps content provider', () => {
         <ContentProbe />
       </ContentProvider>,
     )
-    expect(await screen.findByText('CONTENT_MODEL_UNAVAILABLE')).toBeVisible()
+    expect(await screen.findByRole('heading', { name: 'FulfillOps | Warehouse operations' })).toBeVisible()
+    expect(screen.getByRole('status')).toHaveAttribute('data-error', 'CONTENT_MODEL_UNAVAILABLE')
     expect(screen.queryByText('private backend detail')).toBeNull()
   })
 

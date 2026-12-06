@@ -158,3 +158,29 @@ test('uses the selected API and keeps architecture out of product routes', async
   )
   expect(unselectedApiReachable).toBe(false)
 })
+
+test('recovers from content model load failure using bundled copy and clears banner on Retry', async ({ page }) => {
+  const modelResponse = await page.request.get('/fulfillops-model.json')
+  const englishModel = (await modelResponse.json()) as { messages: Record<string, string> }
+  let failModelRequest = true
+  let modelRequests = 0
+  await page.route('**/fulfillops-model.json', (route) => {
+    modelRequests += 1
+    if (failModelRequest) {
+      return route.fulfill({ status: 500, contentType: 'text/plain', body: 'upstream failure' })
+    }
+    return route.continue()
+  })
+
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: englishModel.messages['page.queue.title'] })).toBeVisible()
+  const statusBanner = page.getByRole('status').filter({ hasText: englishModel.messages['contentFallback.message'] })
+  await expect(statusBanner).toBeVisible()
+  await expect(statusBanner).not.toContainText('upstream failure')
+
+  const requestsBeforeRetry = modelRequests
+  failModelRequest = false
+  await statusBanner.getByRole('button', { name: englishModel.messages['contentFallback.retry'] }).click()
+  await expect(statusBanner).toHaveCount(0)
+  expect(modelRequests).toBe(requestsBeforeRetry + 1)
+})
