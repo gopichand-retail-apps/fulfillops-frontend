@@ -1,6 +1,6 @@
 # APP-06 FulfillOps - Agent Instructions
 
-This repository owns the FulfillOps frontend. Before changes, read `~/Downloads/PORTFOLIO_COMPLETE_AGENT_PLAYBOOK.md` and `~/Downloads/APP-06_FULFILLOPS.md`; those are the full architecture, UX, security, and delivery requirements.
+This repository owns the FulfillOps frontend. Before changes, read `README.md`, `docs/architecture.md`, and the backend `openapi.json` (`../fulfillops-backend/openapi.json`); those document the architecture, UX, security, and API contract.
 
 ## Mandatory Frontend Content Model
 All frontend-visible copy and synthetic display content must come from `public/fulfillops-model.json` (`version`, `appId`, `locale`, `messages`, `data`), validated strictly with Zod and fetched with `cache: "no-store"` through the shared provider. Do not retain hardcoded UI copy or English fallbacks. Include accessibility labels, alt text, placeholders, empty/loading/error/success states, and seeded labels. Map API errors by code, never raw messages. Keep workflow states, permissions, and quantities authoritative in the backend. Test model replacement and fail on missing keys.
