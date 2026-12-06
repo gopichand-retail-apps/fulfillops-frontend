@@ -11,8 +11,13 @@ type UseDemoSessionOptions = {
 
 export function useDemoSession({ t, messages }: UseDemoSessionOptions) {
   const [profiles, setProfiles] = useState<DemoProfile[]>([])
+  const [profileId, setProfileId] = useState('picker')
   const [role, setRole] = useState<DemoRole>('picker')
+  const [warehouseId, setWarehouseId] = useState<string | undefined>(undefined)
+  const [warehouseName, setWarehouseName] = useState<string | undefined>(undefined)
   const [rolesLoading, setRolesLoading] = useState(true)
+  const [sessionReady, setSessionReady] = useState(false)
+  const [sessionEpoch, setSessionEpoch] = useState(0)
   const [authError, setAuthError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -22,13 +27,21 @@ export function useDemoSession({ t, messages }: UseDemoSessionOptions) {
     async function openWarehouseSession(): Promise<void> {
       try {
         const availableProfiles = await getDemoProfiles(controller.signal)
-        const initialProfile = availableProfiles.find((profile) => profile.role === 'picker') ?? availableProfiles[0]
+        const initialProfile =
+          availableProfiles.find((profile) => profile.id === 'picker') ??
+          availableProfiles.find((profile) => profile.role === 'picker') ??
+          availableProfiles[0]
         if (!initialProfile) throw new ApiRequestError('PROFILES_UNAVAILABLE')
 
         const session = await createDemoSession(initialProfile.id, controller.signal)
         if (!active) return
         setProfiles(availableProfiles)
+        setProfileId(session.profile.id)
         setRole(session.profile.role)
+        setWarehouseId(session.profile.warehouseId)
+        setWarehouseName(session.profile.warehouseName)
+        setSessionReady(true)
+        setSessionEpoch((epoch) => epoch + 1)
         setAuthError(null)
       } catch (error) {
         if (active && !controller.signal.aborted) {
@@ -47,8 +60,8 @@ export function useDemoSession({ t, messages }: UseDemoSessionOptions) {
   }, [messages, t])
 
   const changeProfile = useCallback(
-    async (profileId: string): Promise<void> => {
-      const profile = profiles.find((candidate) => candidate.id === profileId)
+    async (nextProfileId: string): Promise<void> => {
+      const profile = profiles.find((candidate) => candidate.id === nextProfileId)
       if (!profile) {
         setAuthError(t('errors.DEMO_PROFILE_INVALID'))
         return
@@ -58,7 +71,12 @@ export function useDemoSession({ t, messages }: UseDemoSessionOptions) {
       setAuthError(null)
       try {
         const session = await createDemoSession(profile.id)
+        setProfileId(session.profile.id)
         setRole(session.profile.role)
+        setWarehouseId(session.profile.warehouseId)
+        setWarehouseName(session.profile.warehouseName)
+        setSessionReady(true)
+        setSessionEpoch((epoch) => epoch + 1)
       } catch (error) {
         setAuthError(displayApiError(error, t, messages))
       } finally {
@@ -68,5 +86,16 @@ export function useDemoSession({ t, messages }: UseDemoSessionOptions) {
     [messages, profiles, t],
   )
 
-  return { profiles, role, rolesLoading, authError, changeProfile }
+  return {
+    profiles,
+    profileId,
+    role,
+    warehouseId,
+    warehouseName,
+    rolesLoading,
+    sessionReady,
+    sessionEpoch,
+    authError,
+    changeProfile,
+  }
 }

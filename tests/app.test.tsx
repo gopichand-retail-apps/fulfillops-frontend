@@ -199,4 +199,49 @@ describe('FulfillOps workspace', () => {
     expect(await screen.findByRole('heading', { name: 'Select an order' })).toBeVisible()
     expect(await screen.findByText('Try a different search or queue filter.')).toBeVisible()
   })
+
+  it('waits for session creation before reading data and reloads when switching warehouses', async () => {
+    const twoWarehouseProfiles: DemoProfile[] = [
+      { id: 'picker', role: 'picker', warehouseId: 'WH-04', warehouseName: 'North DC' },
+      { id: 'wh09-picker', role: 'picker', warehouseId: 'WH-09', warehouseName: 'South DC' },
+    ]
+    let resolveSession: ((value: { profile: DemoProfile }) => void) | undefined
+    apiMocks.getDemoProfiles.mockResolvedValue(twoWarehouseProfiles)
+    apiMocks.createDemoSession.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSession = resolve
+        }),
+    )
+    apiMocks.getOrders.mockResolvedValue([order])
+    apiMocks.getReturns.mockResolvedValue([])
+    apiMocks.getSummary.mockResolvedValue({ openOrders: 1, readyToPick: 0, packedToday: 0, slaAtRisk: 0 })
+
+    const user = userEvent.setup()
+    renderWithContent(<App initialNow={Date.parse('2026-11-01T13:00:00.000Z')} />)
+
+    await waitFor(() => expect(apiMocks.createDemoSession).toHaveBeenCalledOnce())
+    expect(apiMocks.getOrders).not.toHaveBeenCalled()
+
+    resolveSession?.({ profile: twoWarehouseProfiles[0]! })
+    await screen.findByRole('button', { name: /FO-48291/ })
+    expect(apiMocks.getOrders).toHaveBeenCalledTimes(1)
+
+    const southOrder: FulfillmentOrder = {
+      ...order,
+      id: 'FO-90101',
+      orderNumber: 'FO-90101',
+    }
+    apiMocks.createDemoSession.mockResolvedValueOnce({ profile: twoWarehouseProfiles[1]! })
+    apiMocks.getOrders.mockResolvedValueOnce([southOrder])
+    apiMocks.getReturns.mockResolvedValueOnce([])
+    apiMocks.getSummary.mockResolvedValueOnce({ openOrders: 1, readyToPick: 0, packedToday: 0, slaAtRisk: 0 })
+
+    const select = screen.getByLabelText('Warehouse profile')
+    await user.selectOptions(select, 'wh09-picker')
+    await waitFor(() => expect(select).toHaveValue('wh09-picker'))
+    expect(await screen.findByRole('button', { name: /FO-90101/ })).toBeVisible()
+    expect(apiMocks.getOrders).toHaveBeenCalledTimes(2)
+    expect(screen.getAllByText('South DC').length).toBeGreaterThan(0)
+  })
 })

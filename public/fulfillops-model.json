@@ -19,6 +19,7 @@
     "role.packer": "Packer",
     "role.warehouse_manager": "Warehouse manager",
     "role.simulation": "Warehouse profile",
+    "role.profileOption": "{{warehouse}} · {{role}}",
     "generic.or": " or ",
     "navigation.primary": "Primary navigation",
     "navigation.queue": "Work queue",

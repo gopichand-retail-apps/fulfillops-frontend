@@ -26,16 +26,46 @@ const emptySummary: WorkflowSummary = {
   slaAtRisk: 0,
 }
 
+function resolveWarehouseMeta(
+  model: ReturnType<typeof useContent>['model'],
+  activeWarehouseId?: string,
+  activeWarehouseName?: string,
+) {
+  const defaultWarehouseId = dataString(model, 'warehouseId')
+  const warehouseId = activeWarehouseId ?? defaultWarehouseId
+  return {
+    warehouseName: activeWarehouseName ?? dataString(model, 'warehouseName'),
+    warehouseId,
+    warehouseCode:
+      activeWarehouseId && activeWarehouseId !== defaultWarehouseId
+        ? activeWarehouseId
+        : dataString(model, 'warehouseCode'),
+  }
+}
+
 function App({ initialNow }: AppProps) {
   const { model, t } = useContent()
-  const { profiles, role, rolesLoading, authError, changeProfile } = useDemoSession({
+  const {
+    profiles,
+    profileId,
+    role,
+    warehouseId: activeWarehouseId,
+    warehouseName: activeWarehouseName,
+    rolesLoading,
+    sessionReady,
+    sessionEpoch,
+    authError,
+    changeProfile,
+  } = useDemoSession({
     t,
     messages: model.messages,
   })
   const [now, setNow] = useState(initialNow)
-  const warehouseName = dataString(model, 'warehouseName')
-  const warehouseCode = dataString(model, 'warehouseCode')
-  const warehouseId = dataString(model, 'warehouseId')
+  const { warehouseName, warehouseId, warehouseCode } = resolveWarehouseMeta(
+    model,
+    activeWarehouseId,
+    activeWarehouseName,
+  )
   const shift = dataString(model, 'shift')
   const dateLabel = new Intl.DateTimeFormat(model.locale, {
     weekday: 'long',
@@ -62,6 +92,8 @@ function App({ initialNow }: AppProps) {
   }, [])
 
   useEffect(() => {
+    if (!sessionReady) return
+
     const controller = new AbortController()
     let active = true
 
@@ -90,7 +122,9 @@ function App({ initialNow }: AppProps) {
       active = false
       controller.abort()
     }
-  }, [deferredSearch, model.messages, reloadVersion, t])
+  }, [deferredSearch, model.messages, reloadVersion, sessionEpoch, sessionReady, t])
+
+  const loadingQueue = rolesLoading || (sessionReady && isLoading)
 
   const { queueOrders, priorityOrders, workingOrders, visibleOrders } = deriveOrderViews({
     orders,
@@ -137,13 +171,14 @@ function App({ initialNow }: AppProps) {
         <WorkspaceHeader
           warehouseName={warehouseName}
           isOnline={isOnline}
+          profileId={profileId}
           role={role}
           view={view}
           profiles={profiles}
           rolesLoading={rolesLoading}
-          onProfileChange={(profileId) => {
+          onProfileChange={(nextProfileId) => {
             discardAwaiting()
-            void changeProfile(profileId)
+            void changeProfile(nextProfileId)
           }}
           onViewChange={chooseView}
         />
@@ -165,39 +200,14 @@ function App({ initialNow }: AppProps) {
               type="button"
               title={t('action.refreshWarehouse')}
               aria-label={t('action.refreshWarehouse')}
-              disabled={isLoading}
+              disabled={loadingQueue}
             >
-              <RefreshCw size={16} className={isLoading ? 'spin' : ''} aria-hidden="true" />
+              <RefreshCw size={16} className={loadingQueue ? 'spin' : ''} aria-hidden="true" />
               <span>{t('action.refresh')}</span>
             </button>
           </div>
 
-          <section className="metric-strip" aria-label={t('page.summary.label')}>
-            <Metric
-              label={t('metric.openOrders')}
-              value={summary.openOrders}
-              icon={<ClipboardList size={16} />}
-              tone="green"
-            />
-            <Metric
-              label={t('metric.readyToPick')}
-              value={summary.readyToPick}
-              icon={<ArrowUpRight size={16} />}
-              tone="lime"
-            />
-            <Metric
-              label={t('metric.packedToday')}
-              value={summary.packedToday}
-              icon={<PackageCheck size={16} />}
-              tone="blue"
-            />
-            <Metric
-              label={t('metric.slaAtRisk')}
-              value={summary.slaAtRisk}
-              icon={<AlertTriangle size={16} />}
-              tone="coral"
-            />
-          </section>
+          <MetricStrip summary={summary} t={t} />
 
           <StatusMessages
             loadError={loadError}
@@ -222,7 +232,7 @@ function App({ initialNow }: AppProps) {
               view={view}
               queueFilter={queueFilter}
               search={search}
-              isLoading={isLoading}
+              isLoading={loadingQueue}
               now={now}
               visibleOrders={visibleOrders}
               queueOrders={queueOrders}
@@ -280,6 +290,32 @@ function App({ initialNow }: AppProps) {
 }
 
 type MetricProps = { label: string; value: number; icon: React.ReactNode; tone: string }
+
+function MetricStrip({ summary, t }: { summary: WorkflowSummary; t: ReturnType<typeof useContent>['t'] }) {
+  return (
+    <section className="metric-strip" aria-label={t('page.summary.label')}>
+      <Metric
+        label={t('metric.openOrders')}
+        value={summary.openOrders}
+        icon={<ClipboardList size={16} />}
+        tone="green"
+      />
+      <Metric
+        label={t('metric.readyToPick')}
+        value={summary.readyToPick}
+        icon={<ArrowUpRight size={16} />}
+        tone="lime"
+      />
+      <Metric
+        label={t('metric.packedToday')}
+        value={summary.packedToday}
+        icon={<PackageCheck size={16} />}
+        tone="blue"
+      />
+      <Metric label={t('metric.slaAtRisk')} value={summary.slaAtRisk} icon={<AlertTriangle size={16} />} tone="coral" />
+    </section>
+  )
+}
 
 function Metric({ label, value, icon, tone }: MetricProps) {
   return (
