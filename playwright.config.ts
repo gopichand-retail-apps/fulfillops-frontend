@@ -22,11 +22,14 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: 'PORT=5212 npm run start:dev',
+      command: 'npm run start:dev',
       cwd: '../fulfillops-backend',
       url: 'http://127.0.0.1:5212/api/v1/health',
       reuseExistingServer: false,
       timeout: 120_000,
+      env: {
+        PORT: '5212',
+      },
     },
     {
       command: 'npm run dev -- --port 5203 --strictPort',
