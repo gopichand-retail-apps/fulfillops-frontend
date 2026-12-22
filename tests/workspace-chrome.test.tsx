@@ -7,8 +7,8 @@ import { renderWithContent } from './test-utils'
 describe('FulfillOps workspace navigation', () => {
   it('switches views and selects only API-provided profiles', async () => {
     const profiles: DemoProfile[] = [
-      { id: 'picker', role: 'picker' },
-      { id: 'warehouse_manager', role: 'warehouse_manager' },
+      { id: 'picker', role: 'picker', warehouseId: 'WH-04', warehouseName: 'North DC' },
+      { id: 'wh09-warehouse_manager', role: 'warehouse_manager', warehouseId: 'WH-09', warehouseName: 'South DC' },
     ]
     const onViewChange = vi.fn()
     const onProfileChange = vi.fn()
@@ -27,6 +27,7 @@ describe('FulfillOps workspace navigation', () => {
           view="queue"
           isOnline
           role="picker"
+          profileId="picker"
           profiles={profiles}
           rolesLoading={false}
           onProfileChange={onProfileChange}
@@ -36,15 +37,16 @@ describe('FulfillOps workspace navigation', () => {
     )
 
     await screen.findByLabelText('Warehouse profile')
+    expect(screen.getByRole('option', { name: 'South DC · Warehouse manager' })).toBeInTheDocument()
     const returnsButtons = screen.getAllByRole('button', { name: /Returns/ })
     const firstReturnsButton = returnsButtons[0]
     if (!firstReturnsButton) throw new Error('Expected a returns navigation button.')
     fireEvent.click(firstReturnsButton)
     expect(onViewChange).toHaveBeenCalledWith('returns')
     fireEvent.change(screen.getByLabelText('Warehouse profile'), {
-      target: { value: 'warehouse_manager' },
+      target: { value: 'wh09-warehouse_manager' },
     })
-    expect(onProfileChange).toHaveBeenCalledWith('warehouse_manager')
+    expect(onProfileChange).toHaveBeenCalledWith('wh09-warehouse_manager')
     expect(screen.getByText('North DC')).toBeVisible()
     expect(screen.getByText('API connected')).toBeVisible()
   })

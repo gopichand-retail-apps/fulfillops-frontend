@@ -7,6 +7,9 @@ export const demoRoleSchema = z.enum(['picker', 'packer', 'warehouse_manager'])
 export const demoProfileSchema = z.object({
   id: z.string().min(1),
   role: demoRoleSchema,
+  warehouseId: z.string().min(1).optional(),
+  warehouseName: z.string().min(1).optional(),
+  timeZone: z.string().min(1).optional(),
 })
 
 export const fulfillmentActionSchema = z.enum(['allocate', 'pick', 'pack', 'ship', 'return'])

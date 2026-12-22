@@ -75,6 +75,7 @@ type WorkspaceHeaderProps = {
   warehouseName: string
   view: OrderView
   isOnline: boolean
+  profileId?: string
   role: DemoRole
   profiles: DemoProfile[]
   rolesLoading: boolean
@@ -86,6 +87,7 @@ export function WorkspaceHeader({
   warehouseName,
   view,
   isOnline,
+  profileId,
   role,
   profiles,
   rolesLoading,
@@ -114,13 +116,15 @@ export function WorkspaceHeader({
             <span>{t('role.simulation')}</span>
             <select
               id="demo-role"
-              value={role}
+              value={profileId ?? role}
               disabled={rolesLoading || profiles.length === 0}
               onChange={(event) => onProfileChange(event.currentTarget.value)}
             >
               {profiles.map((profile) => (
                 <option value={profile.id} key={profile.id}>
-                  {t(`role.${profile.role}`)}
+                  {profile.warehouseName
+                    ? t('role.profileOption', { warehouse: profile.warehouseName, role: t(`role.${profile.role}`) })
+                    : t(`role.${profile.role}`)}
                 </option>
               ))}
             </select>

@@ -1,7 +1,8 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import bundledModelJson from '../public/fulfillops-model.json'
 import { ContentProvider } from './content'
-import { useContent } from './content-model'
+import { contentModelSchema, useContent } from './content-model'
 import type { ContentModel } from './content-model'
 
 function model(locale = 'en-US'): ContentModel {
@@ -12,7 +13,7 @@ function model(locale = 'en-US'): ContentModel {
     messages: {
       'meta.title': 'FulfillOps | Warehouse operations',
       'meta.description': 'Synthetic warehouse workflow.',
-      'test.heading': 'Work queue',
+      'page.floor.title': 'Work queue',
     },
     data: {},
   }
@@ -20,7 +21,7 @@ function model(locale = 'en-US'): ContentModel {
 
 function ContentProbe() {
   const { t } = useContent()
-  return <h1>{t('test.heading')}</h1>
+  return <h1>{t('page.floor.title')}</h1>
 }
 
 function MissingKeyProbe() {
@@ -69,52 +70,72 @@ describe('FulfillOps content model', () => {
     )
   })
 
-  it('fails visibly for an invalid model or missing metadata', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi
-        .fn()
-        .mockResolvedValueOnce({ ok: true, json: async () => ({ ...model(), appId: 'other' }) })
-        .mockResolvedValueOnce({
-          ok: true,
-          json: async () => {
-            const missing = model()
-            delete missing.messages['meta.title']
-            return missing
-          },
-        }),
-    )
-
-    const first = render(
-      <ContentProvider appId="fulfillops" modelUrl="/invalid-model.json">
-        <ContentProbe />
-      </ContentProvider>,
-    )
-    expect((await screen.findByText('CONTENT_MODEL_INVALID')).closest('main')?.getAttribute('data-error')).toBe(
-      'CONTENT_MODEL_INVALID',
-    )
-
-    first.unmount()
-    render(
-      <ContentProvider appId="fulfillops" modelUrl="/missing-metadata.json">
-        <ContentProbe />
-      </ContentProvider>,
-    )
-    expect(
-      (await screen.findByText('CONTENT_MODEL_METADATA_MISSING')).closest('main')?.getAttribute('data-error'),
-    ).toBe('CONTENT_MODEL_METADATA_MISSING')
+  it('validates the bundled fallback model at startup', () => {
+    const parsed = contentModelSchema.parse(bundledModelJson)
+    expect(parsed.appId).toBe('fulfillops')
+    expect(parsed.messages['meta.title']).toBeTruthy()
+    expect(parsed.messages['meta.description']).toBeTruthy()
+    expect(parsed.messages['contentFallback.message']).toBeTruthy()
+    expect(parsed.messages['contentFallback.retry']).toBeTruthy()
   })
 
-  it('reports network failures and missing model keys instead of falling back', async () => {
+  it('falls back to the bundled copy with a polite banner and retries without cache', async () => {
+    const freshModel = {
+      ...model('fr-CA'),
+      messages: {
+        ...model('fr-CA').messages,
+        'page.floor.title': 'File fraîche',
+      },
+    }
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, status: 500, json: async () => ({}) })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => {
+          throw new SyntaxError('Unexpected token <')
+        },
+      })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ ...model(), appId: 'other' }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => freshModel })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(
+      <ContentProvider appId="fulfillops" modelUrl="/fulfillops-model.json">
+        <ContentProbe />
+      </ContentProvider>,
+    )
+
+    expect(await screen.findByRole('heading', { name: 'Fulfillment floor' })).toBeTruthy()
+    const banner = screen.getByRole('status')
+    expect(banner.getAttribute('data-error')).toBe('CONTENT_MODEL_REQUEST_FAILED')
+    expect(banner.textContent).not.toContain('Unexpected token')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(screen.getByRole('status').getAttribute('data-error')).toBe('CONTENT_MODEL_INVALID'))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(screen.getByRole('status').getAttribute('data-error')).toBe('CONTENT_MODEL_INVALID'))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByRole('heading', { name: 'File fraîche' })).toBeTruthy()
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      '/fulfillops-model.json',
+      expect.objectContaining({ cache: 'no-store', signal: expect.any(AbortSignal) }),
+    )
+  })
+
+  it('falls back on network errors without leaking raw error text and still throws on absent message keys', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('network secret details')))
     const failed = render(
       <ContentProvider appId="fulfillops" modelUrl="/unavailable-model.json">
         <ContentProbe />
       </ContentProvider>,
     )
-    expect((await screen.findByText('CONTENT_MODEL_UNAVAILABLE')).closest('main')?.getAttribute('data-error')).toBe(
-      'CONTENT_MODEL_UNAVAILABLE',
-    )
+    expect(await screen.findByRole('heading', { name: 'Fulfillment floor' })).toBeTruthy()
+    expect(screen.getByRole('status').getAttribute('data-error')).toBe('CONTENT_MODEL_UNAVAILABLE')
+    expect(document.body.textContent).not.toContain('network secret details')
 
     failed.unmount()
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => model() }))
@@ -124,6 +145,5 @@ describe('FulfillOps content model', () => {
       </ContentProvider>,
     )
     expect(await screen.findByText('Missing content key: missing.heading')).toBeTruthy()
-    expect(screen.queryByText('network secret details')).toBeNull()
   })
 })

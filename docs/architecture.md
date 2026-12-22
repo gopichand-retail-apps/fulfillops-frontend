@@ -41,9 +41,9 @@ for current verification results and deployment blockers.
 ```mermaid
 flowchart LR
   U["FulfillOps user"] --> F["React and Vite frontend - port 5201"]
-  F -->|"API requests across an untrusted browser boundary"| A["NestJS / TypeScript API - port 5202"]
-  A --> D["Process memory - resets on restart"]
-  M["Validated public content model"] --> F
+  F -->|"Host-checked loopback API requests"| A["NestJS / TypeScript API - port 5202"]
+  A --> D["Memory (default) or WAL SQLite"]
+  M["No-store content model + validated bundled fallback"] --> F
 ```
 
 The browser must not grant roles or confirm prices, balances, payments, stock, or workflow completion based only on local state.
@@ -54,11 +54,11 @@ The browser must not grant roles or confirm prices, balances, payments, stock, o
 flowchart LR
     Operator[Warehouse operator]
     UI[React workspace<br/>127.0.0.1:5201]
-    Model[Public content model<br/>fulfillops-model.json]
-    API[NestJS API<br/>127.0.0.1:5202]
+    Model[Content model<br/>fulfillops-model.json + bundled copy]
+    API[NestJS API + Host Check<br/>127.0.0.1:5202]
     Session[DemoSessionService<br/>hashed in-memory tokens]
     Service[FulfillmentService]
-    Repo[InMemoryOrderRepository]
+    Repo[OrderRepository<br/>InMemory or SqliteOrderRepository]
     Logs[Structured JSON stdout]
 
     Operator --> UI
@@ -68,13 +68,11 @@ flowchart LR
     API --> Session
     API --> Service
     Service --> Repo
-    Repo -->|Seeded order state| Service
+    Repo -->|Warehouse-scoped state| Service
     API --> Logs
 ```
 
-The browser is untrusted. The API validates request DTOs, derives the active role from an opaque server-issued session cookie, and validates order state transitions and idempotency keys. The UI's profile selector creates a local synthetic session; it is not proof of a real person or production authentication. Mutating requests do not send a client-supplied role header. The API stores only a hash of the random session token in its in-memory session map. Sessions expire after eight hours and are revoked when the profile changes or the user signs out.
-
-There is no user-owned or tenant-owned order data: all synthetic orders belong to the single local warehouse workspace and are visible to every available synthetic profile. Profiles may read order queues; only roles authorized for a particular action may change order state. There is no durable data store or external service boundary. The service must not be exposed outside loopback.
+The browser is untrusted. The UI waits for the initial synthetic session cookie before issuing read requests (`/summary`, `/orders`, `/returns`), reloads queues when switching warehouse profiles (`WH-04` North DC / `WH-09` South DC), and falls back to the Zod-validated bundled copy of `public/fulfillops-model.json` with a polite `role="status"` banner and `Retry` action if `/fulfillops-model.json` fails to load or validate. Mutating requests never send a client-supplied role header. The backend derives `memberId`, `warehouseId`, and `role` solely from the HttpOnly session cookie, expires sessions after eight hours, and revokes prior tokens when profiles change.
 
 ## 3. Source ownership and module map
 
@@ -108,10 +106,7 @@ The active model is [public/fulfillops-model.json](../public/fulfillops-model.js
 
 ### Current product use cases
 
-1. **Open workspace and session:** load the validated content model, fetch API
-   roles, and create the default synthetic `picker` session. Profile changes
-   rotate the prior cookie-backed session. Missing API/profile/session data is
-   surfaced with model copy and a retry path.
+1. **Open workspace and session:** load the validated content model (falling back to the build-time bundled validated copy with a `role="status"` Retry banner if live loading fails), fetch API profiles (`warehouseId`, `warehouseName`, `timeZone`), and create the default synthetic `picker` session **before** issuing read requests. Switching profiles/warehouses rotates the HttpOnly cookie session and reloads warehouse orders, returns, and summary metrics. Missing API/profile/session data is surfaced with model copy and a retry path.
 2. **Review summary and queue:** load open-order, pick-ready, packed, and at-risk
    metrics; list orders with bounded status, search, and limit filters.
 3. **Inspect an order:** fetch an order detail, inspect items, locations,
@@ -215,22 +210,21 @@ The frontend consumes server-owned domain records; its model supplies presentati
 
 ### Domain and data ownership
 
-The backend owns the in-memory order map. A `FulfillmentOrder` contains status,
+The backend owns authoritative warehouse and order storage across `InMemoryOrderRepository` (`memory`, default) and `SqliteOrderRepository` (`FULFILLOPS_STORAGE=sqlite` via `node:sqlite`). A `FulfillmentOrder` contains status,
 priority, channel, zone, promised time, items, allocation, package, shipment,
-return information, version, and workflow events. `OrderItem` records ordered
-and picked quantities. Synthetic profiles contain only a stable role ID and role
-code; no password or customer record exists. Session tokens are random and
-stored as SHA-256 hashes with expirations. Order state, session state, and
-idempotency results reset when the API process restarts; there is no database.
+return information, version, and workflow events, plus optional warehouse/source metadata. Synthetic profiles belong to one of two synthetic warehouses (`WH-04` North DC or `WH-09` South DC) and carry no credentials or customer PII. HTTP cookie tokens are SHA-256 hashed in backend memory.
 
 ```mermaid
 erDiagram
-    FULFILLMENT_ORDER ||--|{ ORDER_ITEM : contains
-    FULFILLMENT_ORDER ||--o{ ORDER_EVENT : records
-    FULFILLMENT_ORDER ||--o| ALLOCATION : may_have
-    FULFILLMENT_ORDER ||--o| PACKAGE : may_have
-    FULFILLMENT_ORDER ||--o| SHIPMENT : may_have
-    FULFILLMENT_ORDER ||--o| RETURN_INFO : may_have
+    WAREHOUSE ||--o{ WAREHOUSE_MEMBERSHIP : scopes
+    MEMBER ||--o{ WAREHOUSE_MEMBERSHIP : holds
+    WAREHOUSE ||--o{ WORK_ORDER : owns
+    WORK_ORDER ||--|{ WORK_LINE : contains
+    WORK_ORDER ||--o{ WORK_EVENT : appends
+    WORK_ORDER ||--o| ALLOCATION : may_have
+    WORK_ORDER ||--o| PACKAGE : may_have
+    WORK_ORDER ||--o| SHIPMENT : may_have
+    WORK_ORDER ||--o| RETURN_INFO : may_have
 ```
 
 ## 7. API and internal contracts
@@ -256,14 +250,15 @@ Responses use `{ data, requestId }`; failures use the centralized safe error
 envelope. The architecture and API design stay in documentation; the frontend
 does not render architecture diagrams or API schemas as product UI.
 
-| Route                                                            | Authorization / behavior                                                                                             |
-| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `GET /health`                                                    | Health and readiness for the local process.                                                                          |
-| `GET /auth/profiles`                                             | Development/test only; returns synthetic profile IDs and role codes, never credentials.                              |
-| `POST /auth/session`                                             | Development/test only; validates profile ID, rotates an existing session, and sets an HttpOnly cookie.               |
-| `POST /auth/logout`                                              | Revokes the current in-memory session and expires the cookie.                                                        |
-| `GET /summary`, `GET /orders`, `GET /orders/:id`, `GET /returns` | Read-only synthetic workspace data; order lists are bounded to 50.                                                   |
-| `POST /orders/:id/actions`                                       | Requires a valid session cookie, action-specific role, idempotency key, current order version, and DTO-valid action. |
+| Route | Authorization / behavior |
+| --- | --- |
+| `All routes` | Backend rejects unapproved `Host` headers (`421 HOST_NOT_ALLOWED`, `Cache-Control: no-store`). |
+| `GET /health`, `GET /version` | Health and SemVer release for the local process. |
+| `GET /auth/profiles` | Development/test only; returns synthetic memberships (`id`, `role`, `warehouseId`, `warehouseName`, `timeZone`), never credentials. |
+| `POST /auth/session` | Development/test only; validates profile ID/membership, rotates existing session, sets HttpOnly cookie. |
+| `POST /auth/logout` | Revokes the current in-memory session and expires the cookie. |
+| `GET /summary`, `GET /orders`, `GET /orders/:id`, `GET /returns` | Require a valid session cookie (`401 AUTH_REQUIRED`) and active warehouse membership (`404 ORDER_NOT_FOUND` on revoked membership or cross-warehouse request); order lists bounded to 50. |
+| `POST /orders/:id/actions` | Requires valid session cookie, active warehouse membership/role, `Idempotency-Key`, current `version`, and DTO-valid action. |
 
 Role policy is enforced on the server: `warehouse_manager` allocates and records
 returns; `picker` picks; `packer` packs and ships; managers may ship. Unknown
@@ -312,9 +307,9 @@ sequenceDiagram
 
 ## 8. Security, privacy, and egress
 
-Current release limitation: **All server state resets on API restart. The archived production entry and browser command are incorrect for this Windows setup; use dist/src/main.js and the workspace E2E adapter. Real warehouse authorization and durable state remain absent.**
+Current release limitation: **Local synthetic identities only (no external OIDC/SSO), HTTP session tokens remain in backend process memory on restart even when orders are persisted in SQLite, and live carrier webhooks/cross-app intake (`FUL-03`, `FUL-05`) are not implemented.**
 
-Only the local simulator controls in the current source are implemented. CORS, a role label, and mode selection do not provide a new production identity boundary.
+Only the local simulator controls in the current source are implemented. The UI sends no client-trusted role header, waits for the HttpOnly cookie session before reading warehouse endpoints, maps errors strictly by code (using Zod-validated bundled `public/fulfillops-model.json` as fallback on model-load failure), and relies on backend Host-header checks (`421 HOST_NOT_ALLOWED`).
 
 Keep private credentials out of public models, browser bundles, logs, URLs, and source archives. No additional runtime network destination or external service is configured. Keep logs limited to the source-defined request/trace and safe aggregate fields. Backups, retention, deletion, and real-user ownership need explicit product/operations decisions before external exposure.
 
@@ -331,7 +326,7 @@ Configured npm scripts, from this repository with Node **24.15.0**; use `npm.cmd
 | `npm.cmd run dev`          | `vite --host 127.0.0.1 --port 5201 --strictPort`                                               |
 | `npm.cmd run build`        | `tsc -b && vite build`                                                                         |
 | `npm.cmd run lint`         | `oxlint`                                                                                       |
-| `npm.cmd run format:check` | `prettier --check 'src/**/*.{ts,tsx,css}' 'tests/**/*.ts' 'public/**/*.json' '*.{ts,js,json}'` |
+| `npm.cmd run format:check` | `prettier --check "src/**/*.{ts,tsx,css}" "tests/**/*.ts" "public/**/*.json" "*.{ts,js,json}"` |
 | `npm.cmd run typecheck`    | `tsc --noEmit -p tsconfig.app.json`                                                            |
 | `npm.cmd run test`         | `vitest run`                                                                                   |
 | `npm.cmd run test:cov`     | `vitest run --coverage`                                                                        |
@@ -366,22 +361,21 @@ CI configuration is listed in section 3. Run the configured checks before mergin
   token in an HttpOnly/SameSite cookie, stores only its hash, and expires it
   after eight hours. Profile switching revokes the prior cookie token. This
   simulates role-bound sessions; it does not verify a real person's identity.
-- **Stack decision:** the APP-06 blueprint recommends PostgreSQL persistence,
-  but the inspected application is intentionally in-memory. Persistence,
-  migrations, outbox, and carrier adapters remain future work; do not infer
-  those features from the blueprint.
+- **Stack decision:** Node **24.15.0** with companion backend supporting selectable `memory` (default) and `node:sqlite` (`FULFILLOPS_STORAGE=sqlite`) persistence, while the UI stays backend-authoritative and validates all payloads and content models with Zod.
 
 The two Git repositories remain separate. Each owns one maintained README and this repository-local architecture guide. Shared application behavior may be described here for contract context, but implementation changes belong to the owning source module.
 
 ## 12. Requirements traceability
 
-| Capability                      | Acceptance                                                        | Owner/path                         | Current status                                                | Evidence                               | Risk                                                                                                                                                                                                                                              |
-| ------------------------------- | ----------------------------------------------------------------- | ---------------------------------- | ------------------------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Repository-local architecture   | Guide available in this checkout and linked from README           | docs/architecture.md; README.md    | Documented and validated                                      | File, link, and diagram checks         | Keep documentation consistent with source changes                                                                                                                                                                                                 |
-| UI composition and API boundary | Preserve existing workflows and failure states                    | src/api-errors.ts and source map   | Implemented; application verification limits are listed below | Current source and existing app design | All server state resets on API restart. The archived production entry and browser command are incorrect for this Windows setup; use dist/src/main.js and the workspace E2E adapter. Real warehouse authorization and durable state remain absent. |
-| Stable write keys (FUL-04 slice) | Lost reply plus retry applies once; changed payload gets a new key | src/domain/action-intent.ts; src/hooks/use-fulfillment-action.ts | Implemented 2026-11-26 | tests/use-fulfillment-action.test.tsx; tests/e2e/lost-reply-recovery.spec.ts (both data modes) | Replay memory is per API process; restart loses it until FUL-01 |
-| Handheld keyboard and 320 px    | Keyboard-only pick at 320 px; no overflow at 320/390/768/1280 | src/components; src/hooks/use-focus-rescue.ts; src/App.css | Implemented 2026-11-26 | tests/e2e/keyboard-and-layout.spec.ts; unit focus tests | Screen reader and zoom not verified |
-| Public deployment               | Verified identity, data durability, recovery, and hosted behavior | Existing deployment/API boundaries | Needs separate hardening/verification                         | No new hosted evidence                 | Local checks do not establish production readiness                                                                                                                                                                                                |
+| Capability | Acceptance | Owner/path | Current status | Evidence | Risk |
+| --- | --- | --- | --- | --- | --- |
+| Repository-local architecture | Guide available in this checkout and linked from README | docs/architecture.md; README.md | Documented and updated | Round C doc checks | Keep documentation consistent with source changes |
+| Warehouse-scoped session & switching (FUL-01, FUL-02) | Wait for session before reads; reload queue/summary/footer on warehouse switch | `src/hooks/use-demo-session.ts`; `src/components/WorkspaceChrome.tsx`; `src/App.tsx`; `src/types.ts` | Implemented 2026-12-06 | `tests/use-demo-session.test.tsx`, `tests/workspace-chrome.test.tsx`, `tests/app.test.tsx` | Local synthetic identities only; sessions reset on API restart |
+| Content-model fallback & Retry (FUL-R4) | Validate bundled `public/fulfillops-model.json`; render from bundle with `role="status"` Retry banner on failure | `src/content.tsx`; `src/index.css`; `public/fulfillops-model.json` | Implemented 2026-12-06 | `src/content.test.tsx`, `tests/content.test.tsx`, `tests/e2e/fulfillment-workflow.spec.ts` | Bundled copy may trail upstream copy updates until Retry succeeds |
+| Windows tooling & strict TypeScript (FUL-R1, FUL-R2, FUL-R3) | Cross-platform `playwright.config.ts` env, double-quoted `format:check`, `"strict": true` | `playwright.config.ts`; `package.json`; `tsconfig.{app,node}.json` | Implemented 2026-12-06 | `format:check`, `typecheck`, `build`, `test:e2e` on Windows | Keep CI and Windows invocations aligned |
+| Stable write keys (FUL-04 slice) | Lost reply plus retry applies once; changed payload gets a new key | `src/domain/action-intent.ts`; `src/hooks/use-fulfillment-action.ts` | Implemented 2026-11-26; SQLite replays durable 2026-12-06 | `tests/use-fulfillment-action.test.tsx`; `tests/e2e/lost-reply-recovery.spec.ts` | Single-writer SQLite mode only when enabled on API |
+| Handheld keyboard and 320 px | Keyboard-only pick at 320 px; no overflow at 320/390/768/1280 | `src/components`; `src/hooks/use-focus-rescue.ts`; `src/App.css` | Implemented 2026-11-26 | `tests/e2e/keyboard-and-layout.spec.ts`; unit focus tests | Screen reader and zoom not verified |
+| Public deployment | Verified identity, multi-process persistence, hosted behavior | Existing deployment/API boundaries | Needs separate hardening/verification | No new hosted evidence | Local checks do not establish production readiness |
 
 ## 13. Dated verification and limitations
 
@@ -406,8 +400,21 @@ Stage B FUL-04 slice, 2026-11-26, branch `feature/ful-04-packed-today-and-keys`,
 - Playwright through `scripts/fulfillops.e2e.config.mjs`: 11 passed with `VITE_IS_MOCK=true` and 11 passed with `VITE_IS_MOCK=false` and `VITE_REAL_API_BASE_URL=http://127.0.0.1:5212/api/v1`.
 - Not run: `npm audit`, hosted CI, Vercel, screen readers, zoom/contrast tooling, real devices.
 
+Round C (2026-12-06, branch `feature/ful-01-02-durable-warehouse-work`, Node 24.15.0 on Windows):
+
+- `npm.cmd run format:check`, `lint`, `typecheck` (with `"strict": true`), `build`: passed.
+- `npm.cmd run test:cov`: 102 tests in 18 files passed; statements 96.3%, branches 91.9%, functions 94.32%, lines 97.53%.
+- `npm.cmd run test:e2e` natively on Windows against seeded temporary SQLite databases (`FULFILLOPS_STORAGE=sqlite`): 12 passed with `VITE_IS_MOCK=true` and 12 passed with `VITE_IS_MOCK=false`, including content-model fallback + Retry (`FUL-R4`).
+- Workspace acceptance (`scripts/fulfillops.acceptance.config.mjs`): 2 passed.
+- `gitleaks` branch diff scan (`main..HEAD`, 6 commits): 0 leaks found.
+- Not run in Round C: `npm audit`, hosted CI, Vercel preview, screen readers, zoom/contrast tooling, real devices.
+
 ## 14. Extension rules and companion repository
 
 Start with [README.md](../README.md) and this guide. The companion repository is [fulfillops-backend](https://github.com/gopichand-retail-apps/fulfillops-backend); clone the pair as siblings when using the existing local integration/model contract. This guide is inside the current repository and does not depend on a parent-folder architecture file to exist.
 
 Update this guide when owned source, routes, persistence, identity, UI states, egress, or deployment behavior changes. Coordinate public contract changes with the companion repository and tests. Preserve existing data, run isolated checks with synthetic records, record failures, and review release and infrastructure changes before publication.
+
+## Return search
+
+The returns filter checked names, order numbers and zones but omitted SKU. Compare each returned SKU using the same normalized substring search.

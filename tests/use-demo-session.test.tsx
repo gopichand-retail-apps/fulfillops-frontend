@@ -44,6 +44,9 @@ describe('useDemoSession', () => {
 
     await waitFor(() => expect(result.current.rolesLoading).toBe(false))
     expect(result.current.role).toBe('picker')
+    expect(result.current.profileId).toBe('picker')
+    expect(result.current.sessionReady).toBe(true)
+    expect(result.current.sessionEpoch).toBe(1)
     expect(result.current.profiles).toEqual(profiles)
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({ credentials: 'include' })
