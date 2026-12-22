@@ -1,7 +1,7 @@
 :root {
   font-family: 'Roboto Variable', Roboto, sans-serif;
-  color: #1d2b25;
-  background: #f1f4f0;
+  color: #182636;
+  background: #f0f3f8;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -10,18 +10,18 @@
   font-size: 14px;
   line-height: 1.45;
 
-  --ink: #1d2b25;
-  --muted: #748078;
-  --line: #e0e6e0;
+  --ink: #182636;
+  --muted: #526275;
+  --line: #dae2eb;
   --surface: #ffffff;
-  --canvas: #f1f4f0;
-  --forest: #173d30;
-  --forest-deep: #123226;
-  --green: #2c694f;
-  --green-soft: #e8f3ec;
-  --lime: #d7eb75;
-  --lime-soft: #f2f7d8;
-  --coral: #c95138;
+  --canvas: #f0f3f8;
+  --forest: #18293d;
+  --forest-deep: #112235;
+  --green: #23569a;
+  --green-soft: #e6f0ff;
+  --lime: #ffaf64;
+  --lime-soft: #fff0df;
+  --coral: #b43d25;
   --coral-soft: #fff0eb;
   --blue: #4a7893;
   --blue-soft: #eaf3f7;
@@ -128,7 +128,7 @@ a:focus-visible {
   width: 24px;
   height: 24px;
   border: 2px solid #dfe6df;
-  border-top-color: #2c694f;
+  border-top-color: #23569a;
   border-radius: 50%;
   animation: content-spin 800ms linear infinite;
 }
