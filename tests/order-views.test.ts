@@ -99,3 +99,14 @@ describe('deriveOrderViews', () => {
     expect(noMatches.visibleOrders).toEqual([])
   })
 })
+
+it('matches a second returned item by SKU without changing the working queue', () => {
+  const returned = order('FO-5', 'returned', 'standard', 'Lamp')
+  returned.items.push({ ...returned.items[0], sku: 'ORG-044', name: 'Desk organizer' })
+  const working = order('FO-6', 'picking', 'standard', 'Clock')
+  for (const query of ['ORG-044', ' org-044 ', 'G-04', 'organizer', 'A-03', 'fo-5']) {
+    const input = { orders: [returned, working], returns: [returned], query, queueFilter: 'working' as const }
+    expect(deriveOrderViews({ ...input, view: 'returns' }).visibleOrders).toEqual([returned])
+    expect(deriveOrderViews({ ...input, view: 'queue' }).visibleOrders).toEqual([working])
+  }
+})

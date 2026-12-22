@@ -117,3 +117,28 @@ test('the awaiting-confirmation banner fits and has 44 px controls at 320 px', a
   await banner.getByRole('button', { name: copy(model, 'awaiting.discard') }).click()
   await expect(banner).toHaveCount(0)
 })
+
+test('searches returns by SKU and existing fields from the keyboard', async ({ page }) => {
+  const model = await loadModel(page)
+  await page.goto('/')
+  const nav = page.getByRole('navigation', { name: copy(model, 'navigation.primary') }).filter({ visible: true })
+  const rows = page.locator('.order-row')
+  await expect(rows.first()).toBeVisible()
+  const initial = await rows.locator('.row-order-copy strong').allTextContents()
+  await nav.getByRole('button', { name: copy(model, 'navigation.returns') }).press('Enter')
+  const item = page.getByRole('button', { name: /FO-48186/ })
+  await expect(item).toBeVisible()
+  const count = await rows.count()
+  const search = page.getByRole('searchbox')
+  for (const query of ['ORG-044', ' org-044 ', 'g-04', 'Desk organizer', 'C-11', 'FO-48186']) {
+    await search.fill(query)
+    await expect(item).toBeVisible()
+    await expect(rows).toHaveCount(1)
+  }
+  await search.fill('no-such-sku')
+  await expect(rows).toHaveCount(0)
+  await page.getByRole('button', { name: copy(model, 'action.clearSearch') }).press('Enter')
+  await expect(rows).toHaveCount(count)
+  await nav.getByRole('button', { name: copy(model, 'navigation.queue') }).press('Enter')
+  await expect(rows.locator('.row-order-copy strong')).toHaveText(initial)
+})

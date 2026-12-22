@@ -414,3 +414,7 @@ Round C (2026-12-06, branch `feature/ful-01-02-durable-warehouse-work`, Node 24.
 Start with [README.md](../README.md) and this guide. The companion repository is [fulfillops-backend](https://github.com/gopichand-retail-apps/fulfillops-backend); clone the pair as siblings when using the existing local integration/model contract. This guide is inside the current repository and does not depend on a parent-folder architecture file to exist.
 
 Update this guide when owned source, routes, persistence, identity, UI states, egress, or deployment behavior changes. Coordinate public contract changes with the companion repository and tests. Preserve existing data, run isolated checks with synthetic records, record failures, and review release and infrastructure changes before publication.
+
+## Return search
+
+The returns filter checked names, order numbers and zones but omitted SKU. Compare each returned SKU using the same normalized substring search.

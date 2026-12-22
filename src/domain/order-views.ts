@@ -18,7 +18,9 @@ export function deriveOrderViews({ orders, returns, query, view, queueFilter }: 
   const normalizedQuery = query.trim().toLowerCase()
   const visibleReturns = returns.filter((order) => {
     if (!normalizedQuery) return true
-    const searchable = [order.orderNumber, order.zone, ...order.items.map((item) => item.name)].join(' ').toLowerCase()
+    const searchable = [order.orderNumber, order.zone, ...order.items.flatMap((item) => [item.name, item.sku])]
+      .join(' ')
+      .toLowerCase()
     return searchable.includes(normalizedQuery)
   })
   const visibleQueue =
